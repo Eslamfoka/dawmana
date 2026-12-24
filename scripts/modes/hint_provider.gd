@@ -14,18 +14,34 @@
 class_name HintProvider
 extends RefCounted
 
-## افتراض محتاج اعتماد المدير/إسلام: مفيش حد لعدد التلميحات في الجولة
-## (-1 = بلا حد) لحد ما يتحدد رقم معتمد. القيمة قابلة للضبط من الواجهة.
-var max_hints_per_round: int = -1
+## اعتماد إسلام النهائي (4050): حد التلميحات 3 في الماتش، والتدريب
+## من غير حد (-1). الحد على الماتش كله مش على الجولة، فـ reset_round()
+## مبيصفّرش العدّاد؛ التصغير عند بداية ماتش جديد بـ reset_match() بس.
+const MAX_HINTS_PER_MATCH := 3
+const UNLIMITED_HINTS := -1 ## التدريب
+
+var max_hints_per_match: int = MAX_HINTS_PER_MATCH
+## اسم قديم للتوافق مع أي كود بيضبط الحد — نفس القيمة بالظبط.
+var max_hints_per_round: int:
+	get:
+		return max_hints_per_match
+	set(value):
+		max_hints_per_match = value
 var hints_used: int = 0
 
-func reset_round() -> void:
+## بداية ماتش جديد: العدّاد يتصفر.
+func reset_match() -> void:
 	hints_used = 0
 
+## للتوافق بس: حد الـ3 على الماتش كله (4050)، فبداية جولة جديدة
+## مبتزوّدش تلميحات ولا بتصفّر العدّاد.
+func reset_round() -> void:
+	pass
+
 func hints_remaining() -> int:
-	if max_hints_per_round < 0:
+	if max_hints_per_match < 0:
 		return -1
-	return maxi(0, max_hints_per_round - hints_used)
+	return maxi(0, max_hints_per_match - hints_used)
 
 ## طلب تلميح لكرسي معين. بيرجع دايمًا Dictionary:
 ## {"available": bool, "tile": [a, b] أو [], "side": String,
@@ -34,7 +50,7 @@ func hints_remaining() -> int:
 func request_hint(engine: Object, seat: int) -> Dictionary:
 	if engine == null:
 		return _unavailable("no_engine")
-	if max_hints_per_round >= 0 and hints_used >= max_hints_per_round:
+	if max_hints_per_match >= 0 and hints_used >= max_hints_per_match:
 		return _unavailable("hint_limit_reached")
 
 	var suggestion: Dictionary = {}
@@ -66,12 +82,16 @@ func request_hint(engine: Object, seat: int) -> Dictionary:
 		"auto_play": false,
 		"hints_used": hints_used,
 		"hints_remaining": hints_remaining(),
+		"max_hints_per_match": max_hints_per_match,
+		"hint_limit_scope": "match",
 	}
 
 func _unavailable(reason: String) -> Dictionary:
 	return {"available": false, "tile": [], "side": "", "source": "",
 			"reason": reason, "auto_play": false,
-			"hints_used": hints_used, "hints_remaining": hints_remaining()}
+			"hints_used": hints_used, "hints_remaining": hints_remaining(),
+			"max_hints_per_match": max_hints_per_match,
+			"hint_limit_scope": "match"}
 
 ## توحيد شكل حركة واحدة من المحرك لـ {"tile": [a, b], "side": ...} أو {}.
 static func _normalize(move: Variant) -> Dictionary:
@@ -86,21 +106,25 @@ static func _normalize(move: Variant) -> Dictionary:
 		return {"tile": [int(move[0]), int(move[1])], "side": ""}
 	return {}
 
-## الترتيب المحافظ الاحتياطي: أعلى نقط، والدبل يكسر التعادل.
+## الترتيب المحافظ الاحتياطي: المقارنة بالمجموع أولًا، والدبل يكسر
+## التعادل بس عند تساوي المجموع — مبيزوّدش نقط على المجموع، فالدبل
+## مبيعدّيش ورقة مجموعها أعلى منه (إصلاح قبول Instinct المشروط 4038).
 static func _best_of(legal_moves: Variant) -> Dictionary:
 	if not (legal_moves is Array):
 		return {}
 	var best: Dictionary = {}
-	var best_score := -1
+	var best_sum := -1
+	var best_is_double := false
 	for move in legal_moves:
 		var normalized := _normalize(move)
 		if normalized.is_empty():
 			continue
 		var tile: Array = normalized["tile"]
-		var score: int = int(tile[0]) + int(tile[1])
-		if int(tile[0]) == int(tile[1]):
-			score += 1 ## كسر تعادل بس، مش قاعدة لعب جديدة
-		if score > best_score:
-			best_score = score
+		var tile_sum: int = int(tile[0]) + int(tile[1])
+		var is_double: bool = int(tile[0]) == int(tile[1])
+		if tile_sum > best_sum \
+				or (tile_sum == best_sum and is_double and not best_is_double):
+			best_sum = tile_sum
+			best_is_double = is_double
 			best = normalized
 	return best
