@@ -41,32 +41,43 @@ check(dush_holder(hands) == 1, "صاحب الدوش")
 check(opener(0, {}, hands) == 1, "أول جولة: صاحب الدوش")
 check(opener(1, {"type": "win", "winner_seat": 2}, hands) == 2, "الكسبان يفتح")
 check(opener(1, {"type": "block_tie"}, hands) == 1, "تعادل قفلة: صاحب الدوش")
-check(dush_holder([[[1, 0]], [[2, 2]]]) == -1, "دوش مش متوزع = -1 (محتاج حسم)")
+check(dush_holder([[[1, 0]], [[2, 2]]]) == -1, "دوش مش متوزع = -1")
 
-# --- قرار إسلام 3954: مفيش أي دبل في أول جولة -> صاحب أتقل ورقة يفتح بيها ---
+# --- 3954 + اعتمادات إسلام النهائية 4050: الفتح من غير دوش ---
 def any_double(hands):
     return any(t[0] == t[1] for hand in hands for t in hand)
-def heaviest_opener(hands):
-    best, cands = -1, []
+def highest_double_opener(hands):
+    best_seat, best_value, best_tile = -1, -1, None
     for seat, hand in enumerate(hands):
         for t in hand:
-            p = sum(t)
-            if p > best: best, cands = p, [(seat, list(t))]
-            elif p == best: cands.append((seat, list(t)))
-    return cands[0] if len(cands) == 1 else (-1, None)  # تعادل: معلّق على اعتماد إسلام، مفيش عشوائي
+            if t[0] == t[1] and t[0] > best_value:
+                best_seat, best_value, best_tile = seat, t[0], list(t)
+    return best_seat, best_tile
+def heaviest_opener(hands):
+    # المجموع أولًا، وكسر التعادل لصاحب أكبر طرف أعلى: (6-3) قبل (5-4)
+    best_key, best = (-1, -1), (-1, None)
+    for seat, hand in enumerate(hands):
+        for t in hand:
+            key = (sum(t), max(t))
+            if key > best_key: best_key, best = key, (seat, list(t))
+    return best
 def first_opener(hands):
     d = dush_holder(hands)
     if d >= 0: return (d, None, True)
-    if not any_double(hands):
-        seat, tile = heaviest_opener(hands)
-        return (seat, tile, False)
-    return (-1, None, True)
+    seat, tile = highest_double_opener(hands)  # الدوش في البنك (4050)
+    if seat >= 0: return (seat, tile, True)
+    seat, tile = heaviest_opener(hands)        # مفيش دبل خالص
+    return (seat, tile, False)
 check(first_opener([[[6, 5], [1, 0]], [[6, 4], [2, 1]]]) == (0, [6, 5], False),
       "مفيش دبل: صاحب أتقل ورقة يفتح بيها (3954)")
-check(first_opener([[[6, 5]], [[6, 5], [1, 0]]])[0] == -1,
-      "تعادل أتقل ورقة معلّق على اعتماد إسلام (3958)")
-check(first_opener([[[5, 5]], [[6, 5]]])[0] == -1,
-      "دوش في البنك مع دبل تاني: محتاج حسم")
+check(first_opener([[[5, 4]], [[6, 3]]]) == (1, [6, 3], False),
+      "كسر تعادل أتقل ورقة: (6-3) تلعب قبل (5-4) (4050)")
+check(first_opener([[[6, 3]], [[5, 4]]]) == (0, [6, 3], False),
+      "كسر التعادل لأكبر طرف أعلى مهما كان ترتيب الكراسي (4050)")
+check(first_opener([[[5, 5]], [[6, 5]]]) == (0, [5, 5], True),
+      "الدوش في البنك: صاحب أعلى دبل متوزّع يفتح (4050)")
+check(first_opener([[[4, 4]], [[5, 5], [6, 1]]])[0] == 1,
+      "الدوش في البنك: الأعلى دبلًا يكسب الأقل (4050)")
 
 # --- Pass & Play ---
 class PP:
@@ -99,7 +110,9 @@ class Cup:
         self.champion = ""
     def record(self, mid, winner):
         m = self.matches.get(mid)
-        if not m or m[2] or winner not in (m[0], m[1]) or not m[0] or not m[1]:
+        # إصلاح 4038: فائز فاضي أو طرفا الماتش مش متحددين = مرفوض
+        if not m or m[2] or not winner or not m[0] or not m[1] \
+                or winner not in (m[0], m[1]):
             return False
         m[2] = winner
         if mid == "sf1": self.matches["final"][0] = winner
@@ -107,15 +120,26 @@ class Cup:
         else: self.champion = winner
         return True
 
-# قرار إسلام 3954: هدف ثابت 101 ورهان بيكبر كل دور
+# 3954: هدف ثابت 101 — واعتماد 4050: رهان الكأس تسلسل ثابت
+# 50 ثم 100 ثم 200 والنهائي 400، بدل أي مضاعف ×1/×2.
 MATCH_TARGET = 101
-BET_MULT = {"semi": 1, "final": 2}
+BET_SEQUENCE = [50, 100, 200, 400]
+BET_BY_ROUND = {"semi": 50, "final": 400}
+def bet_for_match_round(round_name, round_index):
+    if round_name == "final": return 400
+    return BET_SEQUENCE[max(0, min(round_index, len(BET_SEQUENCE) - 1))]
 check([MATCH_TARGET, MATCH_TARGET] == [101, 101], "كأس القهوة هدف ثابت 101 (3954)")
-check(100 * BET_MULT["semi"] == 100 and 100 * BET_MULT["final"] == 200,
-      "رهان الكأس بيكبر: نص نهائي ×1 ونهائي ×2 (3954)")
+check(BET_SEQUENCE == [50, 100, 200, 400] and BET_BY_ROUND["final"] == 400,
+      "رهان الكأس تسلسل ثابت 50/100/200 والنهائي 400 (4050)")
+check([bet_for_match_round("semi", i) for i in range(4)] == [50, 100, 200, 400]
+      and bet_for_match_round("final", 0) == 400,
+      "تصعيد رهان الكأس جولة ورا جولة والنهائي ثابت 400 (4050)")
 
 cup = Cup("إسلام")
 check(not cup.record("final", "إسلام"), "النهائي قبل طرفيه مرفوض")
+check(not cup.record("final", "") and cup.champion == ""
+      and not cup.record("sf1", ""),
+      "فائز فاضي مرفوض والنهائي قبل طرفيه مبيتسجلش (4038)")
 check(cup.record("sf1", "إسلام"), "نص نهائي 1")
 check(not cup.record("sf1", "الواد سيد"), "النتيجة مبتتغيرش")
 check(cup.record("sf2", "المعلم حنفي"), "نص نهائي 2")
@@ -135,16 +159,28 @@ check(len(pairs) == 28, "28 تركيبة ورق")
 pip_counts = [0, 1, 2, 3, 4, 5, 6]
 check(all(pip_counts[v] == v for v in range(7)), "عدد النقط = الرقم")
 
-# --- الجولة السريعة (معتمدة): مؤقّت أقصر قابل للضبط فوق وضع أساسي ---
+# --- الجولة السريعة (اعتماد إسلام النهائي 4050): جولة واحدة حاسمة
+# برهان ثابت صغير، مؤقّت 30 ثانية، والانتهاء لعب تلقائي لأي ورقة صالحة.
+# رقم الرهان 50 تنفيذي معلن: الكود القديم مكانش فيه رقم ثابت لها. ---
 class QuickRound:
-    NORMAL, DEFAULT, MIN_S, MAX_S = 30, 10, 5, 20
+    TURN_SECONDS, ROUNDS_PER_MATCH, FIXED_BET = 30, 1, 50
+    TIMEOUT_POLICY = "auto_play_any_legal_tile"
     AVAILABLE = {"threes", "free4", "pairs", "pass_and_play", "coffee_cup", "training", "quick_round"}
-    def setup(self, base, seconds=DEFAULT):
+    def setup(self, base, seconds=TURN_SECONDS):
         if base == "quick_round" or base not in self.AVAILABLE: return False
-        if not (self.MIN_S <= seconds <= self.MAX_S): return False
+        if base in ("training", "pass_and_play", "coffee_cup"): return False
+        if seconds != self.TURN_SECONDS: return False
         self.base, self.seconds = base, seconds
         self.remaining, self.running, self.fired = 0.0, False, False
         return True
+    def config(self):
+        return {"turn_seconds": self.TURN_SECONDS,
+                "rounds_per_match": self.ROUNDS_PER_MATCH,
+                "single_decisive_round": True,
+                "bet_amount": self.FIXED_BET,
+                "bet_policy": "fixed_small_once",
+                "timeout_policy": self.TIMEOUT_POLICY,
+                "timeout_auto_play": True, "max_hints_per_match": 3}
     def begin(self): self.remaining, self.running, self.fired = float(self.seconds), True, False
     def stop(self): self.running = False
     def tick(self, delta):
@@ -154,16 +190,32 @@ class QuickRound:
             self.remaining, self.running, self.fired = 0.0, False, True
             return "timeout"
         return ""
+    def timeout_move(self, engine, seat):
+        # لعب تلقائي لأي ورقة صالحة: أول ورقة من legal_moves
+        if not hasattr(engine, "legal_moves"):
+            return {"action": "no_legal_tile", "tile": [], "auto_play": False}
+        for move in engine.legal_moves(seat):
+            tile = move.get("tile", []) if isinstance(move, dict) else move
+            if isinstance(tile, list) and len(tile) == 2:
+                return {"action": "auto_play", "tile": list(tile), "auto_play": True}
+        return {"action": "no_legal_tile", "tile": [], "auto_play": False}
 
 qr = QuickRound()
-check(qr.setup("pairs") and qr.seconds == 10, "جولة سريعة: افتراضي 10ث (افتراض)")
+check(qr.setup("pairs") and qr.seconds == 30, "جولة سريعة: مؤقّت 30 ثانية (4050)")
+check(qr.config()["rounds_per_match"] == 1 and qr.config()["single_decisive_round"],
+      "الجولة السريعة جولة واحدة حاسمة (4050)")
+check(qr.config()["bet_amount"] == 50 and qr.config()["bet_policy"] == "fixed_small_once",
+      "رهان الجولة السريعة ثابت صغير 50 (4050)")
+check(qr.config()["timeout_policy"] == "auto_play_any_legal_tile"
+      and qr.config()["timeout_auto_play"],
+      "انتهاء مؤقّت الجولة السريعة لعب تلقائي (4050)")
 check(not qr.setup("quick_round"), "مفيش سريعة فوق سريعة")
-check(not qr.setup("pairs", 30), "30ث مش أسرع من العادي")
-check(not qr.setup("pairs", 3), "أقل من الحد الأدنى مرفوض")
-check(qr.setup("threes", 15), "مؤقّت قابل للضبط")
+check(not qr.setup("pairs", 10), "مؤقّت غير الـ30 ثانية المعتمدة مرفوض (4050)")
+check(not qr.setup("training"), "مفيش جولة سريعة برهان فوق التدريب")
+check(qr.setup("threes", 30), "جولة سريعة فوق الثلاثي بمؤقّت 30")
 qr.begin()
-check(qr.tick(5) == "" and qr.remaining == 10.0, "المؤقّت بينقص")
-check(qr.tick(10) == "timeout" and qr.tick(1) == "", "الانتهاء مرة واحدة بس")
+check(qr.tick(5) == "" and qr.remaining == 25.0, "المؤقّت بينقص")
+check(qr.tick(25) == "timeout" and qr.tick(1) == "", "انتهاء الـ30 ثانية مرة واحدة بس")
 qr.begin(); qr.stop()
 check(qr.tick(99) == "", "المؤقّت الواقف مبيخلصش")
 
@@ -177,16 +229,23 @@ def normalize(move):
     return {}
 
 def best_of(moves):
-    best, best_score = {}, -1
+    # إصلاح 4038: المجموع أولًا، والدبل كاسر تعادل بس عند تساوي المجموع
+    best, best_sum, best_double = {}, -1, False
     for m in moves:
         n = normalize(m)
         if not n: continue
-        score = sum(n["tile"]) + (1 if n["tile"][0] == n["tile"][1] else 0)
-        if score > best_score: best, best_score = n, score
+        tile_sum = sum(n["tile"])
+        is_double = n["tile"][0] == n["tile"][1]
+        if tile_sum > best_sum or (tile_sum == best_sum and is_double
+                                   and not best_double):
+            best, best_sum, best_double = n, tile_sum, is_double
     return best
 
 class Hint:
-    def __init__(self, max_hints=-1): self.max_hints, self.used = max_hints, 0
+    # اعتماد 4050: الحد 3 في الماتش، والتدريب من غير حد (-1)
+    def __init__(self, max_hints=3): self.max_hints, self.used = max_hints, 0
+    def reset_round(self): pass  # الحد على الماتش، الجولة مبتجددوش
+    def reset_match(self): self.used = 0
     def request(self, engine, seat):
         if self.max_hints >= 0 and self.used >= self.max_hints:
             return {"available": False, "reason": "hint_limit_reached", "auto_play": False}
@@ -215,8 +274,29 @@ check(h["auto_play"] is False and h["source"] == "fallback_ranking", "تلميح
 h2 = Hint().request(FakeSuggest(), 1)
 check(h2["tile"] == [2, 2] and h2["source"] == "engine", "اقتراح المحرك بيعدي زي ما هو")
 check(Hint().request(FakeNone(), 0)["reason"] == "no_legal_moves", "مفيش حركة: مفيش تلميح مخترع")
-hl = Hint(max_hints=1); hl.request(FakeLegal(), 0)
-check(not hl.request(FakeLegal(), 0)["available"], "حد التلميحات بيتحترم")
+hl = Hint()
+check(all(hl.request(FakeLegal(), 0)["available"] for _ in range(3)),
+      "أول 3 تلميحات في الماتش متاحة (4050)")
+check(not hl.request(FakeLegal(), 0)["available"],
+      "التلميح الرابع في الماتش مرفوض (4050)")
+hl.reset_round()
+check(not hl.request(FakeLegal(), 0)["available"],
+      "بداية جولة جديدة مبتجددش حد تلميحات الماتش (4050)")
+hl.reset_match()
+check(hl.request(FakeLegal(), 0)["available"],
+      "حد التلميحات بيتصفر مع ماتش جديد (4050)")
+ht = Hint(max_hints=-1)  # التدريب
+check(all(ht.request(FakeLegal(), 0)["available"] for _ in range(4)),
+      "تلميحات التدريب من غير حد: الرابع متاح (4050)")
+check(qr.timeout_move(FakeLegal(), 0) == {"action": "auto_play", "tile": [1, 0], "auto_play": True},
+      "انتهاء المؤقّت يلعب تلقائيًا أي ورقة صالحة (4050)")
+check(qr.timeout_move(FakeNone(), 0)["action"] == "no_legal_tile",
+      "انتهاء المؤقّت من غير ورقة صالحة مبيخترعش حركة")
+check(best_of([[3, 3], [6, 1]])["tile"] == [6, 1],
+      "الدبل مبيعدّيش ورقة مجموعها أعلى: [6,1] تكسب [3,3] (4038)")
+check(best_of([[4, 2], [3, 3]])["tile"] == [3, 3]
+      and best_of([[6, 0], [3, 3]])["tile"] == [3, 3],
+      "عند تساوي المجموع الدبل يكسر التعادل (4038)")
 
 print("\n" + ("ALL MIRROR TESTS PASSED" if not FAIL else f"FAILURES: {FAIL}"))
 sys.exit(1 if FAIL else 0)
