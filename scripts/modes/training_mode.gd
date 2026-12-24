@@ -3,7 +3,8 @@
 ## مستوى الذكاء بيعدي للمحرك زي ما هو (Phase 1): يلعب صح دايمًا،
 ## والمستوى الأضعف تفكيره أقل — مفيش غلطات بشرية مصطنعة.
 ## زرار التلميح معتمد من إسلام ومتاح في التدريب (hint_provider.gd):
-## اقتراح بس، ميلعبش تلقائيًا.
+## اقتراح بس، ميلعبش تلقائيًا. واعتماد إسلام النهائي (4050): حد
+## التلميحات 3 في الماتش، والتدريب من غير حد خالص.
 
 class_name TrainingMode
 extends RefCounted
@@ -17,6 +18,10 @@ var restarts: int = 0
 
 const BET_AMOUNT := 0
 const HINT_ENABLED := true ## معتمد من إسلام (قرار 03:36)
+const MAX_HINTS_PER_MATCH := -1 ## التدريب من غير حد (اعتماد 4050)
+
+func _init() -> void:
+	hint_provider.max_hints_per_match = MAX_HINTS_PER_MATCH
 
 func setup(opponent: String, level: int) -> bool:
 	if not GameModes.OPPONENT_NAMES.has(opponent):
@@ -28,7 +33,8 @@ func setup(opponent: String, level: int) -> bool:
 	rounds_played = 0
 	rounds_won = 0
 	restarts = 0
-	hint_provider.reset_round()
+	hint_provider.max_hints_per_match = MAX_HINTS_PER_MATCH
+	hint_provider.reset_match()
 	return true
 
 ## إعدادات الجولة اللي بتتبعت للمحرك/نظام الرصيد.
@@ -41,6 +47,8 @@ func round_config() -> Dictionary:
 		"affects_wallet": false,
 		"affects_rank": false,
 		"hint_enabled": HINT_ENABLED,
+		"max_hints_per_match": MAX_HINTS_PER_MATCH,
+		"hint_unlimited": true,
 	}
 
 func record_round(player_won: bool) -> void:
