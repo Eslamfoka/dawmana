@@ -2,11 +2,18 @@
 ## آلة حالات شاشة التسليم: الورق مخفي دايمًا إلا بعد ما اللاعب صاحب
 ## الدور يأكد إنه استلم التليفون. الواجهة (Phase 2/3) تسأل
 ## visible_hand_owner() قبل ما ترسم أي ورق: -1 يعني متعرضش ورق حد.
+## قرار إسلام (3954): Pass&Play للمتعة بس — من غير رهان على الرصيد،
+## ومبيأثرش على المحفظة ولا التصنيف.
 
 class_name PassAndPlay
 extends RefCounted
 
 enum State { HANDOFF, PLAYING }
+
+const BET_AMOUNT := 0
+const AFFECTS_WALLET := false
+const AFFECTS_RANK := false
+const FUN_ONLY := true
 
 var player_names: Array = [] ## 2..4 لعيبة بشر على نفس الجهاز
 var current_seat: int = -1
@@ -44,6 +51,11 @@ func handoff_message() -> String:
 	if current_seat < 0 or current_seat >= player_names.size():
 		return ""
 	return "سلّم التليفون لـ%s — دوس «أنا جاهز» لما تستلمه" % player_names[current_seat]
+
+## إعدادات الجولة للمحرك/نظام الرصيد: رهان صفر دايمًا (قرار 3954).
+func round_config() -> Dictionary:
+	return {"bet_amount": BET_AMOUNT, "affects_wallet": AFFECTS_WALLET,
+			"affects_rank": AFFECTS_RANK, "fun_only": FUN_ONLY}
 
 func to_dict() -> Dictionary:
 	return {"player_names": player_names, "current_seat": current_seat, "state": state}
