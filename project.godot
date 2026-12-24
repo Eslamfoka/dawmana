@@ -1,0 +1,15 @@
+; Engine configuration file.
+; ضومنة — Dawmana (Egyptian café dominoes, 3D)
+
+config_version=5
+
+[application]
+
+config/name="Dawmana"
+config/description="Egyptian café dominoes in 3D — ضومنة"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
