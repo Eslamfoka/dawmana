@@ -8,10 +8,11 @@
 ## - اللي كسب جولة يفتح اللي بعدها بأي ورقة.
 ## - تعادل القفلة: محدش ياخد نقط، والجولة اللي بعدها يبدأها صاحب الدوش.
 ## - قرار إسلام (3954): لو مفيش أي دبل متوزع في أول جولة، صاحب أتقل
-##   ورقة بالنقط يفتح بيها نفسها — مفيش إعادة توزيع. كسر تعادل أتقل
-##   ورقة (مقترح: أعلى مجموع ثم أكبر طرف) لسه معلّق على اعتماد إسلام
-##   (رسالة الرئيس 3958): عند التعادل بنرجع seat=-1 من غير اختيار
-##   عشوائي ومن غير تثبيت المقترح كقاعدة.
+##   ورقة بالنقط يفتح بيها نفسها — مفيش إعادة توزيع.
+## - اعتمادات إسلام النهائية (رسالة المدير 4050): كسر تعادل أتقل ورقة
+##   لصاحب أكبر طرف أعلى — (6-3) تلعب قبل (5-4) — ومفيش seat=-1 معلّق.
+##   و«الدوش في البنك»: صاحب أعلى دبل متوزّع يفتح، ولو مفيش دبل خالص
+##   صاحب أتقل ورقة بقاعدة كسر التعادل دي.
 ## ملحوظة دمج: find_opener() الحالية في domino_engine.gd لسه على القاعدة
 ## القديمة (أعلى دبل) — لازم تتظبط على القاعدة دي في Phase 1.
 
@@ -44,8 +45,9 @@ static func validate_engine(engine: Object) -> Array:
 	return missing
 
 ## مين معاه الدوش؟ بيرجع رقم الكرسي أو -1 لو مش في أي إيد
-## (في الثلاثي والأربعة الدوش متوزع دايمًا؛ في الفردي ممكن يبقى في البنك —
-## الحالة دي مش محسومة من إسلام، فبنرجع -1 والمدير يرفعها له بدل التخمين).
+## (في الثلاثي والأربعة الدوش متوزع دايمًا؛ في الفردي ممكن يبقى في
+## البنك — وساعتها opener_for_round() بيطبق اعتماد إسلام النهائي
+## 4050: أعلى دبل متوزّع، وإلا أتقل ورقة بكسر تعادل أكبر طرف أعلى).
 static func dush_holder(hands: Array) -> int:
 	for seat in range(hands.size()):
 		for tile in hands[seat]:
@@ -61,28 +63,42 @@ static func any_double_dealt(hands: Array) -> bool:
 				return true
 	return false
 
-## أتقل ورقة بالنقط وصاحبها (قرار 3954). بيرجع:
-## {"seat": n, "tile": [a, b], "pips": n} لو الأتقل وحيدة، أو
-## {"seat": -1, "reason": "heaviest_tile_tie_pending_approval",
-##  "candidates": [{seat, tile, pips}, ...]} لو فيه تعادل على الأتقل —
-## كسر التعادل معلّق على اعتماد إسلام (3958)، مفيش اختيار عشوائي.
+## صاحب أعلى دبل متوزّع (اعتماد إسلام النهائي 4050 لحالة «الدوش في
+## البنك»). بيرجع {"seat": n, "tile": [a, a], "pips": 2a}، أو
+## {"seat": -1, "reason": "no_double_dealt"} لو مفيش أي دبل متوزّع.
+static func highest_double_opener(hands: Array) -> Dictionary:
+	var best: Dictionary = {"seat": -1, "reason": "no_double_dealt"}
+	var best_value := -1
+	for seat in range(hands.size()):
+		for tile in hands[seat]:
+			if int(tile[0]) == int(tile[1]) and int(tile[0]) > best_value:
+				best_value = int(tile[0])
+				best = {"seat": seat,
+						"tile": [int(tile[0]), int(tile[1])],
+						"pips": int(tile[0]) + int(tile[1])}
+	return best
+
+## أتقل ورقة بالنقط وصاحبها (3954 + اعتماد 4050). المقارنة بالمجموع
+## أولًا، وعند تساوي المجموع صاحب أكبر طرف أعلى يفتح: (6-3) قبل
+## (5-4). بيرجع {"seat": n, "tile": [a, b], "pips": n, "high_end": n}.
+## الورقة الواحدة مش بتتكرر في التوزيع الحقيقي، فالمجموع + أكبر طرف
+## بيحسموا دايمًا ومفيش seat=-1 معلّق؛ seat=-1 بس لو مفيش ورق أصلًا.
 static func heaviest_tile_opener(hands: Array) -> Dictionary:
+	var best: Dictionary = {"seat": -1, "reason": "no_tiles_dealt"}
 	var best_pips := -1
-	var candidates: Array = []
+	var best_high := -1
 	for seat in range(hands.size()):
 		for tile in hands[seat]:
 			var pips: int = int(tile[0]) + int(tile[1])
-			if pips > best_pips:
+			var high_end: int = maxi(int(tile[0]), int(tile[1]))
+			if pips > best_pips \
+					or (pips == best_pips and high_end > best_high):
 				best_pips = pips
-				candidates = [{"seat": seat,
-						"tile": [int(tile[0]), int(tile[1])], "pips": pips}]
-			elif pips == best_pips:
-				candidates.append({"seat": seat,
-						"tile": [int(tile[0]), int(tile[1])], "pips": pips})
-	if candidates.size() == 1:
-		return candidates[0]
-	return {"seat": -1, "reason": "heaviest_tile_tie_pending_approval",
-			"candidates": candidates}
+				best_high = high_end
+				best = {"seat": seat,
+						"tile": [int(tile[0]), int(tile[1])],
+						"pips": pips, "high_end": high_end}
+	return best
 
 ## مين يفتح الجولة دي؟
 ## round_index: صفر للجولة الأولى.
@@ -91,34 +107,48 @@ static func heaviest_tile_opener(hands: Array) -> Dictionary:
 ##   {"type": "block_tie"}                    تعادل قفلة
 ##   {"type": "pairs_win", "winner_seat": n}  زوجي: صاحب الإيد الكسبانة نفسه
 ## بيرجع {"seat": n, "free_choice": bool, "reason": "..."} (ومعاه
-## "forced_tile" في حالة أتقل ورقة) أو seat=-1 لو القرار محتاج حسم:
-## تعادل أتقل ورقة معلّق على اعتماد إسلام، أو الدوش في البنك وفيه
-## دبلات تانية متوزعة (حالة مش مغطاة بقرار 3954).
+## "forced_tile" في حالة أتقل ورقة). الدوش في البنك محسوم باعتماد
+## إسلام النهائي 4050: أعلى دبل متوزّع يفتح بحرية، ولو مفيش دبل خالص
+## صاحب أتقل ورقة يفتح بيها وكسر التعادل لأكبر طرف أعلى.
 static func opener_for_round(round_index: int, previous_result: Dictionary, hands: Array) -> Dictionary:
 	if round_index == 0:
 		var dush := dush_holder(hands)
 		if dush >= 0:
 			return {"seat": dush, "free_choice": true,
 					"reason": "first_round_dush_holder"}
-		if not any_double_dealt(hands):
-			## قرار إسلام (3954): صاحب أتقل ورقة يفتح بيها، مفيش إعادة توزيع.
-			var heavy := heaviest_tile_opener(hands)
-			if int(heavy["seat"]) >= 0:
-				return {"seat": int(heavy["seat"]), "free_choice": false,
-						"forced_tile": heavy["tile"],
-						"reason": "first_round_no_double_heaviest_tile"}
-			return {"seat": -1, "free_choice": false,
-					"reason": "heaviest_tile_tie_pending_approval",
-					"candidates": heavy.get("candidates", [])}
-		return {"seat": -1, "free_choice": true,
-				"reason": "dush_not_dealt_unresolved"}
+		## الدوش في البنك (اعتماد 4050): أعلى دبل متوزّع يفتح.
+		var highest_double := highest_double_opener(hands)
+		if int(highest_double["seat"]) >= 0:
+			return {"seat": int(highest_double["seat"]),
+					"free_choice": true,
+					"opening_tile": highest_double["tile"],
+					"reason": "first_round_dush_in_bank_highest_double"}
+		## مفيش دبل خالص (3954 + 4050): صاحب أتقل ورقة يفتح بيها
+		## نفسها، وكسر تعادل المجموع لأكبر طرف أعلى — مفيش إعادة توزيع.
+		var heavy := heaviest_tile_opener(hands)
+		return {"seat": int(heavy["seat"]), "free_choice": false,
+				"forced_tile": heavy.get("tile", []),
+				"reason": "first_round_no_double_heaviest_tile"}
 	match String(previous_result.get("type", "")):
 		"win", "pairs_win":
 			return {"seat": int(previous_result.get("winner_seat", -1)),
 					"free_choice": true, "reason": "previous_winner_opens"}
 		"block_tie":
-			return {"seat": dush_holder(hands), "free_choice": true,
-					"reason": "block_tie_dush_holder_opens"}
+			var dush_seat := dush_holder(hands)
+			if dush_seat >= 0:
+				return {"seat": dush_seat, "free_choice": true,
+						"reason": "block_tie_dush_holder_opens"}
+			## الدوش في البنك (4050): أعلى دبل متوزّع، وإلا أتقل ورقة.
+			var highest_double := highest_double_opener(hands)
+			if int(highest_double["seat"]) >= 0:
+				return {"seat": int(highest_double["seat"]),
+						"free_choice": true,
+						"opening_tile": highest_double["tile"],
+						"reason": "block_tie_dush_in_bank_highest_double"}
+			var heavy := heaviest_tile_opener(hands)
+			return {"seat": int(heavy["seat"]), "free_choice": false,
+					"forced_tile": heavy.get("tile", []),
+					"reason": "block_tie_dush_in_bank_heaviest_tile"}
 		_:
 			return {"seat": -1, "free_choice": true, "reason": "unknown_previous_result"}
 
