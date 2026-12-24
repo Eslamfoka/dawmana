@@ -7,6 +7,11 @@
 ## - الجولة الأولى: صاحب الدوش يبدأ، وحر يلعب أي ورقة (مش لازم الدوش نفسه).
 ## - اللي كسب جولة يفتح اللي بعدها بأي ورقة.
 ## - تعادل القفلة: محدش ياخد نقط، والجولة اللي بعدها يبدأها صاحب الدوش.
+## - قرار إسلام (3954): لو مفيش أي دبل متوزع في أول جولة، صاحب أتقل
+##   ورقة بالنقط يفتح بيها نفسها — مفيش إعادة توزيع. كسر تعادل أتقل
+##   ورقة (مقترح: أعلى مجموع ثم أكبر طرف) لسه معلّق على اعتماد إسلام
+##   (رسالة الرئيس 3958): عند التعادل بنرجع seat=-1 من غير اختيار
+##   عشوائي ومن غير تثبيت المقترح كقاعدة.
 ## ملحوظة دمج: find_opener() الحالية في domino_engine.gd لسه على القاعدة
 ## القديمة (أعلى دبل) — لازم تتظبط على القاعدة دي في Phase 1.
 
@@ -25,6 +30,12 @@ static func required_engine_methods() -> Array:
 		"score_block",    ## لازم ترجع صاحب أقل إيد كمان في الزوجي (شوف تحت)
 	]
 
+## واجهة اختيارية للتلميح المعتمد: لو المحرك عنده suggest_move أو
+## best_move، HintProvider بيستخدمها؛ وإلا بيقع على legal_moves
+## ويرتبها ترتيبًا محافظًا. غيابها مش بيكسر الدمج.
+static func optional_engine_methods() -> Array:
+	return ["suggest_move", "best_move"]
+
 static func validate_engine(engine: Object) -> Array:
 	var missing: Array = []
 	for method_name in required_engine_methods():
@@ -42,17 +53,65 @@ static func dush_holder(hands: Array) -> int:
 				return seat
 	return -1
 
+## هل فيه أي دبل متوزع في الأيادي؟
+static func any_double_dealt(hands: Array) -> bool:
+	for hand in hands:
+		for tile in hand:
+			if int(tile[0]) == int(tile[1]):
+				return true
+	return false
+
+## أتقل ورقة بالنقط وصاحبها (قرار 3954). بيرجع:
+## {"seat": n, "tile": [a, b], "pips": n} لو الأتقل وحيدة، أو
+## {"seat": -1, "reason": "heaviest_tile_tie_pending_approval",
+##  "candidates": [{seat, tile, pips}, ...]} لو فيه تعادل على الأتقل —
+## كسر التعادل معلّق على اعتماد إسلام (3958)، مفيش اختيار عشوائي.
+static func heaviest_tile_opener(hands: Array) -> Dictionary:
+	var best_pips := -1
+	var candidates: Array = []
+	for seat in range(hands.size()):
+		for tile in hands[seat]:
+			var pips: int = int(tile[0]) + int(tile[1])
+			if pips > best_pips:
+				best_pips = pips
+				candidates = [{"seat": seat,
+						"tile": [int(tile[0]), int(tile[1])], "pips": pips}]
+			elif pips == best_pips:
+				candidates.append({"seat": seat,
+						"tile": [int(tile[0]), int(tile[1])], "pips": pips})
+	if candidates.size() == 1:
+		return candidates[0]
+	return {"seat": -1, "reason": "heaviest_tile_tie_pending_approval",
+			"candidates": candidates}
+
 ## مين يفتح الجولة دي؟
 ## round_index: صفر للجولة الأولى.
 ## previous_result: {} في الأولى، وبعد كده واحد من:
 ##   {"type": "win", "winner_seat": n}        روّح أو كسب قفلة (فردي/ثلاثي/حر)
 ##   {"type": "block_tie"}                    تعادل قفلة
 ##   {"type": "pairs_win", "winner_seat": n}  زوجي: صاحب الإيد الكسبانة نفسه
-## بيرجع {"seat": n, "free_choice": true, "reason": "..."} أو seat=-1
-## لو القرار محتاج حسم (دوش مش متوزع).
+## بيرجع {"seat": n, "free_choice": bool, "reason": "..."} (ومعاه
+## "forced_tile" في حالة أتقل ورقة) أو seat=-1 لو القرار محتاج حسم:
+## تعادل أتقل ورقة معلّق على اعتماد إسلام، أو الدوش في البنك وفيه
+## دبلات تانية متوزعة (حالة مش مغطاة بقرار 3954).
 static func opener_for_round(round_index: int, previous_result: Dictionary, hands: Array) -> Dictionary:
 	if round_index == 0:
-		return {"seat": dush_holder(hands), "free_choice": true, "reason": "first_round_dush_holder"}
+		var dush := dush_holder(hands)
+		if dush >= 0:
+			return {"seat": dush, "free_choice": true,
+					"reason": "first_round_dush_holder"}
+		if not any_double_dealt(hands):
+			## قرار إسلام (3954): صاحب أتقل ورقة يفتح بيها، مفيش إعادة توزيع.
+			var heavy := heaviest_tile_opener(hands)
+			if int(heavy["seat"]) >= 0:
+				return {"seat": int(heavy["seat"]), "free_choice": false,
+						"forced_tile": heavy["tile"],
+						"reason": "first_round_no_double_heaviest_tile"}
+			return {"seat": -1, "free_choice": false,
+					"reason": "heaviest_tile_tie_pending_approval",
+					"candidates": heavy.get("candidates", [])}
+		return {"seat": -1, "free_choice": true,
+				"reason": "dush_not_dealt_unresolved"}
 	match String(previous_result.get("type", "")):
 		"win", "pairs_win":
 			return {"seat": int(previous_result.get("winner_seat", -1)),
