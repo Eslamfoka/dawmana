@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://dawmana_cafe_scene"]
+
+[ext_resource type="Script" path="res://scripts/cafe/cafe_scene.gd" id="1"]
+
+[node name="CafeScene" type="Node3D"]
+script = ExtResource("1")
