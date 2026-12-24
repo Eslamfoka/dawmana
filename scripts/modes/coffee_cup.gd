@@ -1,7 +1,8 @@
 ## ضومنة — Phase 5 (رقم 3): كأس القهوة (تصفيات أوفلاين)
 ## 4 مشاركين: اللاعب + الخصوم التلاتة المعتمدين. نص نهائي ثم نهائي.
-## قرار إسلام (3954): هدف ثابت 101 لكل ماتش (مش اختيار 51/101)،
-## والرهان بيكبر كل دور (نص النهائي ×1، النهائي ×2 من الأساسي).
+## قرار إسلام (3954): هدف ثابت 101 لكل ماتش (مش اختيار 51/101).
+## واعتماد إسلام النهائي (4050) لرهان الكأس: تسلسل ثابت 50 ثم 100
+## ثم 200 والنهائي 400 — بدل أي مضاعف ×1/×2 قديم.
 ## الوحدة دي بتدير الجدول والتقدم بس؛ نتيجة كل ماتش بتيجي من المحرك
 ## عن طريق record_result() — مفيش محاكاة نتائج من عندنا،
 ## وماتش الكمبيوتر ضد الكمبيوتر نتيجته مسؤولية المحرك/الذكاء (Phase 1).
@@ -11,9 +12,13 @@ extends RefCounted
 
 ## هدف ثابت معتمد من إسلام (3954) — مش قابل للاختيار.
 const MATCH_TARGET := 101
-## مضاعف الرهان لكل دور (الرهان بيكبر كل دور — 3954). مقدار الزيادة
-## (×1 ثم ×2) تنفيذ قابل للضبط من المدير لو إسلام اعتمد نسبة تانية.
-const BET_MULTIPLIER_BY_ROUND: Dictionary = {"semi": 1, "final": 2}
+## تسلسل رهان الكأس المعتمد نهائيًا من إسلام (4050): 50 ثم 100 ثم
+## 200 والنهائي 400. مفيش مضاعفات على رهان أساسي بعد كده.
+const BET_SEQUENCE: Array = [50, 100, 200, 400]
+## رهان بداية كل دور في التصفيات الحالية: نص النهائي يبدأ من أول
+## التسلسل (50) وبيتصعّد جولة ورا جولة، والنهائي ثابت 400.
+const BET_BY_ROUND: Dictionary = {"semi": 50, "final": 400}
+const FINAL_BET := 400
 
 var match_targets: Array = [MATCH_TARGET, MATCH_TARGET] ## توافق: [نص النهائي، النهائي]
 
@@ -34,20 +39,38 @@ func setup(player_name: String) -> void:
 func _make_match(id: String, round_name: String, home: String, away: String, target: int) -> Dictionary:
 	return {"id": id, "round": round_name, "home": home, "away": away,
 			"winner": "", "target": MATCH_TARGET,
-			"bet_multiplier": int(BET_MULTIPLIER_BY_ROUND.get(round_name, 1))}
+			"bet_amount": int(BET_BY_ROUND.get(round_name, BET_SEQUENCE[0]))}
 
-## مضاعف رهان دور معين (semi/final) — بيكبر كل دور (قرار 3954).
-static func bet_multiplier_for_round(round_name: String) -> int:
-	return int(BET_MULTIPLIER_BY_ROUND.get(round_name, 0))
+## رهان بداية دور معين (semi/final) من التسلسل المعتمد (4050).
+static func bet_for_round_name(round_name: String) -> int:
+	return int(BET_BY_ROUND.get(round_name, 0))
 
-## رهان ماتش معين من الرهان الأساسي: الأساسي × مضاعف دوره.
-## -1 لو الماتش غير معروف. الحجز نفسه مسؤولية نظام الرصيد/المحرك.
-func bet_for_match(match_id: String, base_bet: int) -> int:
+## خطوة من تسلسل الرهان المعتمد 50/100/200/400 (4050): المؤشر
+## بيتلزم بآخر خطوة، فمفيش رهان أعلى من 400.
+static func bet_for_stage_index(stage_index: int) -> int:
+	return int(BET_SEQUENCE[clampi(stage_index, 0, BET_SEQUENCE.size() - 1)])
+
+## رهان ماتش معين الثابت من التسلسل المعتمد: نص النهائي 50
+## والنهائي 400. -1 لو الماتش غير معروف. البراميتر التاني للتوافق
+## مع النداءات القديمة بس وبيتجاهل — مفيش رهان أساسي ولا مضاعف.
+## الحجز نفسه مسؤولية نظام الرصيد/المحرك.
+func bet_for_match(match_id: String, _base_bet: int = 0) -> int:
 	var m := get_match(match_id)
 	if m.is_empty():
 		return -1
-	return base_bet * int(m.get("bet_multiplier",
-			bet_multiplier_for_round(String(m.get("round", "")))))
+	return int(m.get("bet_amount",
+			bet_for_round_name(String(m.get("round", "")))))
+
+## رهان جولة بعينها جوه ماتش: بيتصعّد مع التسلسل المعتمد
+## 50 ثم 100 ثم 200 ثم 400، والنهائي ثابت 400 من أول جولة (4050).
+## -1 لو الماتش غير معروف.
+func bet_for_match_round(match_id: String, round_index: int) -> int:
+	var m := get_match(match_id)
+	if m.is_empty():
+		return -1
+	if String(m.get("round", "")) == "final":
+		return FINAL_BET
+	return bet_for_stage_index(round_index)
 
 func get_match(match_id: String) -> Dictionary:
 	for m in matches:
@@ -60,6 +83,10 @@ func get_match(match_id: String) -> Dictionary:
 func record_result(match_id: String, winner_name: String) -> bool:
 	var m := get_match(match_id)
 	if m.is_empty() or m["winner"] != "":
+		return false
+	## فائز فاضي أو طرفا الماتش لسه متحددوش (زي النهائي قبل نص
+	## النهائي): مرفوض — الفاضي مبيطابقش الفاضي (إصلاح 4038).
+	if winner_name == "" or m["home"] == "" or m["away"] == "":
 		return false
 	if winner_name != m["home"] and winner_name != m["away"]:
 		return false
@@ -98,8 +125,10 @@ func from_dict(data: Dictionary) -> void:
 	matches = (data.get("matches", []) as Array).duplicate(true)
 	champion = String(data.get("champion", ""))
 	## الهدف ثابت 101 (3954): أي حفظ قديم بأهداف تانية بيتصحح هنا،
-	## ومضاعفات الرهان بتتثبت على كل ماتش مسترجع.
+	## ورهان كل ماتش مسترجع بيتثبت على التسلسل المعتمد 50/100/200
+	## والنهائي 400 (4050) — أي مضاعف قديم بيتمسح.
 	match_targets = [MATCH_TARGET, MATCH_TARGET]
 	for m in matches:
 		m["target"] = MATCH_TARGET
-		m["bet_multiplier"] = bet_multiplier_for_round(String(m.get("round", "")))
+		m.erase("bet_multiplier")
+		m["bet_amount"] = bet_for_round_name(String(m.get("round", "")))
