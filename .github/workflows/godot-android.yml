@@ -1,0 +1,136 @@
+# Dawmana - Godot 4.8 Android debug APK pipeline (first output: phone test build)
+# Put this file in .github/workflows/godot-android.yml in Eslamfoka/dawmana.
+# Requirements in the repo:
+#   1. Godot project at repo root, export preset named exactly: Android
+#   2. export_presets.cfg committed; NO keystores or passwords in the repo.
+#   3. Git LFS enabled for models/textures (checkout below pulls LFS).
+# Debug signing is generated inside CI (throwaway). Release signing for
+# Google Play (AAB) comes later via GitHub Secrets only - never in repo/chat.
+# First run verifies Godot release asset names + editor-settings paths.
+
+name: Godot Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  EXPORT_NAME: "Dawmana"
+  PRESET_NAME: "Android"
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Godot + export templates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}
+
+      - name: Download Godot + templates (if not cached)
+        run: |
+          if [ ! -x ~/godot/godot ]; then
+            mkdir -p ~/godot
+            curl -L -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+            unzip -q /tmp/godot.zip -d ~/godot
+            mv ~/godot/Godot_v${GODOT_VERSION}_linux.x86_64 ~/godot/godot
+            chmod +x ~/godot/godot
+          fi
+          TPL_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION/-/.}"
+          if [ ! -d "$TPL_DIR" ]; then
+            mkdir -p "$TPL_DIR"
+            curl -L -o /tmp/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+            unzip -q /tmp/templates.tpz -d /tmp/templates
+            cp -r /tmp/templates/templates/* "$TPL_DIR/"
+          fi
+          ~/godot/godot --version
+
+      - name: Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "build-tools;36.1.0" "platforms;android-36" \
+            "ndk;29.0.14206865" "cmake;3.22.1"
+
+      - name: Debug keystore + Godot editor settings (CI only)
+        run: |
+          mkdir -p ~/.android ~/.config/godot
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US"
+          cat > ~/.config/godot/editor_settings-4.tres <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          SETTINGS
+
+      - name: Import project (headless)
+        run: ~/godot/godot --headless --path . --import
+
+      - name: Export debug APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /home/runner/.android/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p build/android
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "$VERSION" != v* ]]; then VERSION="dev-${GITHUB_SHA::7}"; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          ~/godot/godot --headless --path . \
+            --export-debug "$PRESET_NAME" \
+            "$GITHUB_WORKSPACE/build/android/${EXPORT_NAME}-android-${VERSION}.apk"
+          ls -lh build/android/
+          test -s "build/android/${EXPORT_NAME}-android-${VERSION}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dawmana-android-${{ env.VERSION }}
+          path: build/android/*.apk
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Dawmana-android-*
+          merge-multiple: true
+          path: dist
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          generate_release_notes: true
